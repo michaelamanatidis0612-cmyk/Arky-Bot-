@@ -1,0 +1,210 @@
+const {
+    SlashCommandBuilder,
+    EmbedBuilder,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    StringSelectMenuBuilder,
+    ModalBuilder,
+    TextInputBuilder,
+    TextInputStyle,
+    PermissionFlagsBits
+} = require('/stash, /roster, /raid-alert');
+
+// Adjust this relative path to match where your config file lives
+// const config = require('../../../config/bot.js');
+
+// Temporary in-memory state (replace with your database calls later)
+const factionState = {
+    serverInfo: 'NY 2224 | 1PP | High Pop',
+    baseStatus: '🟢 Secure (All Gates Locked)',
+    activeSquad: new Map(), // Stores userId -> { psn, role }
+    recentLogs: ['No recent stash or raid updates logged.']
+};
+
+// Helper function to build the live dashboard embed and buttons
+function buildDashboardPayload() {
+    const squadList = factionState.activeSquad.size > 0
+        ? Array.from(factionState.activeSquad.values())
+            .map(m => `• **${m.psn}** — *${m.role}*`)
+            .join('\n')
+        : '*No faction members currently marked online.*';
+
+    const embed = new EmbedBuilder()
+        .setColor(0x2b2d31)
+        .setTitle('🪖 DAYZ PS5 FACTION COMMAND PANEL')
+        .setDescription('Use the controls below to check in with your PSN, update your tactical role, or log base activity.')
+        .addFields(
+            { name: '📡 Target Server', value: `\`${factionState.serverInfo}\``, inline: true },
+            { name: '🏰 Base Status', value: factionState.baseStatus, inline: true },
+            { name: '🎮 Active PS5 Squad', value: squadList, inline: false },
+            { name: '📦 Latest Stash / Intel Log', value: factionState.recentLogs.slice(0, 3).join('\n'), inline: false }
+        )
+        .setFooter({ text: 'DayZ Faction OS • Live Interactive Panel' })
+        .setTimestamp();
+
+    const roleMenu = new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+            .setCustomId('dz_role_select')
+            .setPlaceholder('🎯 Check In / Select Your Squad Role...')
+            .addOptions(
+                { label: 'Overwatch / Sniper', value: 'Overwatch / Sniper', description: 'Running long-range cover', emoji: '🔭' },
+                { label: 'Pointman / Assault', value: 'Pointman / Assault', description: 'CQB and breaching', emoji: '🔫' },
+                { label: 'Loot Runner / Medic', value: 'Loot Runner / Medic', description: 'Supply runs and medical support', emoji: '🎒' },
+                { label: 'Base Builder / Guard', value: 'Base Builder / Guard', description: 'Fortifying or holding compound', emoji: '🔨' },
+                { label: 'Go Offline (Check Out)', value: 'OFFLINE', description: 'Remove yourself from active squad', emoji: '💤' }
+            )
+    );
+
+    const actionButtons = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('dz_btn_psn')
+            .setLabel('Set PSN ID')
+            .setStyle(ButtonStyle.Primary)
+            .setEmoji('🎮'),
+        new ButtonBuilder()
+            .setCustomId('dz_btn_log')
+            .setLabel('Log Stash / Intel')
+            .setStyle(ButtonStyle.Secondary)
+            .setEmoji('📝'),
+        new ButtonBuilder()
+            .setCustomId('dz_btn_server')
+            .setLabel('Update Server')
+            .setStyle(ButtonStyle.Secondary)
+            .setEmoji('📡'),
+        new ButtonBuilder()
+            .setCustomId('dz_btn_raid')
+            .setLabel('RAID ALERT')
+            .setStyle(ButtonStyle.Danger)
+            .setEmoji('🚨')
+    );
+
+    return { embeds: [embed], components: [roleMenu, actionButtons] };
+}
+
+module.exports = {
+    // 1. Slash Command Definition (/faction-panel)
+    data: new SlashCommandBuilder()
+        .setName('faction-panel')
+        .setDescription('Deploy the interactive DayZ PS5 Faction Dashboard')
+        .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
+
+    // 2. Command Execution
+    async execute(interaction) {
+        const payload = buildDashboardPayload();
+        await interaction.reply(payload);
+    },
+
+    // 3. Component & Modal Handler (Call this inside your interactionCreate event)
+    async handleInteractions(interaction) {
+        // Handle Role Dropdown Selection
+        if (interaction.isStringSelectMenu() && interaction.customId === 'dz_role_select') {
+            const selected = interaction.values[0];
+
+            if (selected === 'OFFLINE') {
+                factionState.activeSquad.delete(interaction.user.id);
+            } else {
+                const existing = factionState.activeSquad.get(interaction.user.id);
+                const psnName = existing ? existing.psn : interaction.user.username;
+                factionState.activeSquad.set(interaction.user.id, { psn: psnName, role: selected });
+            }
+
+            return interaction.update(buildDashboardPayload());
+        }
+
+        // Handle Button Clicks
+        if (interaction.isButton()) {
+            // Open Modal to set PSN Name
+            if (interaction.customId === 'dz_btn_psn') {
+                const modal = new ModalBuilder()
+                    .setCustomId('dz_modal_psn')
+                    .setTitle('Link Your PlayStation Network ID');
+
+                const psnInput = new TextInputBuilder()
+                    .setCustomId('psn_input')
+                    .setLabel('Enter your exact PS5 PSN Online ID')
+                    .setStyle(TextInputStyle.Short)
+                    .setPlaceholder('e.g., Ghost_Cherno_PS5')
+                    .setRequired(true);
+
+                modal.addComponents(new ActionRowBuilder().addComponents(psnInput));
+                return interaction.showModal(modal);
+            }
+
+            // Open Modal to Log Stash/Intel
+            if (interaction.customId === 'dz_btn_log') {
+                const modal = new ModalBuilder()
+                    .setCustomId('dz_modal_log')
+                    .setTitle('Log Stash, Loot, or Enemy Intel');
+
+                const logInput = new TextInputBuilder()
+                    .setCustomId('log_input')
+                    .setLabel('What happened? (Be specific)')
+                    .setStyle(TextInputStyle.Paragraph)
+                    .setPlaceholder('e.g., Added 2x M4A1 and 4x NVGs to Tent 2. Spotted 3-man squad at NWAF.')
+                    .setRequired(true);
+
+                modal.addComponents(new ActionRowBuilder().addComponents(logInput));
+                return interaction.showModal(modal);
+            }
+
+            // Open Modal to Update Target Server
+            if (interaction.customId === 'dz_btn_server') {
+                const modal = new ModalBuilder()
+                    .setCustomId('dz_modal_server')
+                    .setTitle('Update Active DayZ PS5 Server');
+
+                const serverInput = new TextInputBuilder()
+                    .setCustomId('server_input')
+                    .setLabel('Server Name / Number & Perspective')
+                    .setStyle(TextInputStyle.Short)
+                    .setPlaceholder('e.g., AP-SY 0015 | 3PP | Livonia')
+                    .setRequired(true);
+
+                modal.addComponents(new ActionRowBuilder().addComponents(serverInput));
+                return interaction.showModal(modal);
+            }
+
+            // Trigger Emergency Raid Alert
+            if (interaction.customId === 'dz_btn_raid') {
+                factionState.baseStatus = `🚨 UNDER RAID (Triggered by ${interaction.user.username})`;
+                await interaction.update(buildDashboardPayload());
+
+                // Send a separate @everyone ping so members get mobile notifications
+                return interaction.followUp({
+                    content: `@everyone 🚨 **BASE RAID ALERT** triggered by **${interaction.user.username}**! Get on PS5 and load into \`${factionState.serverInfo}\` immediately!`
+                });
+            }
+        }
+
+        // Handle Modal Submissions
+        if (interaction.isModalSubmit()) {
+            if (interaction.customId === 'dz_modal_psn') {
+                const psn = interaction.fields.getTextInputValue('psn_input');
+                const existing = factionState.activeSquad.get(interaction.user.id);
+                const role = existing ? existing.role : 'Active Member';
+                factionState.activeSquad.set(interaction.user.id, { psn, role });
+
+                return interaction.update(buildDashboardPayload());
+            }
+
+            if (interaction.customId === 'dz_modal_log') {
+                const entry = interaction.fields.getTextInputValue('log_input');
+                const timestamp = `<t:${Math.floor(Date.now() / 1000)}:t>`;
+                if (factionState.recentLogs[0].startsWith('No recent')) {
+                    factionState.recentLogs = [];
+                }
+                factionState.recentLogs.unshift(`${timestamp} **${interaction.user.username}**: ${entry}`);
+
+                return interaction.update(buildDashboardPayload());
+            }
+
+            if (interaction.customId === 'dz_modal_server') {
+                factionState.serverInfo = interaction.fields.getTextInputValue('server_input');
+                factionState.baseStatus = '🟢 Secure (All Gates Locked)'; // Resets raid status on server swap
+
+                return interaction.update(buildDashboardPayload());
+            }
+        }
+    }
+};
