@@ -14,7 +14,7 @@ const {
   ModalBuilder, 
   TextInputBuilder, 
   TextInputStyle 
-} = require('discord.js');
+} = require('/Armband');
 const fs = require('fs');
 const path = require('path');
 
