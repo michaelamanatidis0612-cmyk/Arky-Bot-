@@ -1,0 +1,121 @@
+{
+  "Red": "Unclaimed",
+  "Blue": "Unclaimed",
+  "Green": "Unclaimed",
+  "Yellow": "Unclaimed",
+  "White": "Unclaimed",
+  "Black": "Unclaimed"
+}
+const { 
+  SlashCommandBuilder, 
+  EmbedBuilder, 
+  ActionRowBuilder, 
+  StringSelectMenuBuilder, 
+  ModalBuilder, 
+  TextInputBuilder, 
+  TextInputStyle 
+} = require('discord.js');
+const fs = require('fs');
+const path = require('path');
+
+// Points to armbands.json in the same folder
+const filePath = path.join(__dirname, 'armbands.json');
+
+// Helper function to read the JSON file
+function getArmbands() {
+  const rawData = fs.readFileSync(filePath, 'utf8');
+  return JSON.parse(rawData);
+}
+
+// Helper function to build the message embed & dropdown
+function buildBoard() {
+  const armbands = getArmbands();
+
+  // Format the list for the embed
+  const description = Object.entries(armbands)
+    .map(([color, owner]) => `**${color}:** ${owner}`)
+    .join('\n');
+
+  const embed = new EmbedBuilder()
+    .setTitle('🛡️ DayZ Faction Armbands')
+    .setDescription(description)
+    .setColor('#2b2d31')
+    .setFooter({ text: 'Select a color below to update who owns it' });
+
+  // Build dropdown options from the JSON keys
+  const options = Object.keys(armbands).map(color => ({
+    label: `${color} Armband`,
+    value: color,
+    description: `Current: ${armbands[color]}`
+  }));
+
+  const selectMenu = new StringSelectMenuBuilder()
+    .setCustomId('armband_select')
+    .setPlaceholder('Choose a color to update...')
+    .addOptions(options);
+
+  const row = new ActionRowBuilder().addComponents(selectMenu);
+
+  return { embeds: [embed], components: [row] };
+}
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('armband')
+    .setDescription('View and update DayZ armband colors'),
+
+  async execute(interaction) {
+    // Send the initial board
+    await interaction.reply(buildBoard());
+  },
+
+  // Call this inside your interactionCreate event!
+  async handleComponent(interaction) {
+    // 1. User picked a color from the dropdown
+    if (interaction.isStringSelectMenu() && interaction.customId === 'armband_select') {
+      const selectedColor = interaction.values[0];
+
+      // Create the pop-up Modal
+      const modal = new ModalBuilder()
+        .setCustomId(`armband_modal_${selectedColor}`)
+        .setTitle(`Update ${selectedColor} Armband`);
+
+      const input = new TextInputBuilder()
+        .setCustomId('owner_input')
+        .setLabel('Who wears this color? (Faction or Player)')
+        .setStyle(TextInputStyle.Short)
+        .setPlaceholder('e.g. Alpha Squad, Allied, or Unclaimed')
+        .setRequired(true);
+
+      modal.addComponents(new ActionRowBuilder().addComponents(input));
+      await interaction.showModal(modal);
+    }
+
+    // 2. User submitted the pop-up Modal
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('armband_modal_')) {
+      const color = interaction.customId.replace('armband_modal_', '');
+      const newOwner = interaction.fields.getTextInputValue('owner_input');
+
+      // Load, update, and save to armbands.json
+      const armbands = getArmbands();
+      armbands[color] = newOwner;
+      fs.writeFileSync(filePath, JSON.stringify(armbands, null, 2));
+
+      // Update the original message live
+      await interaction.update(buildBoard());
+    }
+  }
+};
+client.on('interactionCreate', async interaction => {
+  // Handle /armband slash command
+  if (interaction.isChatInputCommand()) {
+    const command = client.commands.get(interaction.commandName);
+    if (command) await command.execute(interaction);
+  }
+
+  // Handle Dropdown Menus and Pop-up Modals
+  if (interaction.isStringSelectMenu() || interaction.isModalSubmit()) {
+    const armbandCommand = client.commands.get('armband');
+    if (armbandCommand) await armbandCommand.handleComponent(interaction);
+  }
+});
