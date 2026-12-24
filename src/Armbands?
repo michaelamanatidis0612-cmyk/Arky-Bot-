@@ -1,0 +1,185 @@
+const {
+  SlashCommandBuilder,
+  EmbedBuilder,
+  ActionRowBuilder,
+  StringSelectMenuBuilder,
+  PermissionFlagsBits,
+} = require('discord.js');
+
+// Default faction armband roster (edit these to match your allied groups)
+const armbandGroups = {
+  red: {
+    colorName: 'Red Armband',
+    hex: 0xdc3545,
+    emoji: '🟥',
+    group: 'Main Faction (Us)',
+    status: 'Friendly — Do Not Engage',
+    notes: 'Primary combat squad & base defenders.',
+  },
+  blue: {
+    colorName: 'Blue Armband',
+    hex: 0x0d6efd,
+    emoji: '🟦',
+    group: 'Allied Trade Union',
+    status: 'Allied — Safe Passage',
+    notes: 'Friendly traders operating near Green Mountain.',
+  },
+  yellow: {
+    colorName: 'Yellow Armband',
+    hex: 0xffc107,
+    emoji: '🟨',
+    group: 'Recon / Scouts',
+    status: 'Friendly — Our Forward Scouts',
+    notes: 'Usually operating in small 2-man sniper teams.',
+  },
+  white: {
+    colorName: 'White Armband',
+    hex: 0xf8f9fa,
+    emoji: '⬜',
+    group: 'Fresh Spawns / Recruits',
+    status: 'Neutral / Trial Members',
+    notes: 'Escort to base if spotted on the coast.',
+  },
+  black: {
+    colorName: 'Black Armband',
+    hex: 0x212529,
+    emoji: '⬛',
+    group: 'Hostile Raiders (KOS)',
+    status: 'HOSTILE — Kill On Sight',
+    notes: 'Known rival group. Call out location immediately.',
+  },
+};
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('armbands')
+    .setDescription('View or update active DayZ armband colors for allies and hostiles')
+    .addSubcommand((sub) =>
+      sub
+        .setName('board')
+        .setDescription('Post the interactive armband identification board')
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('update')
+        .setDescription('Update which group is wearing an armband color (Officers only)')
+        .addStringOption((opt) =>
+          opt
+            .setName('color')
+            .setDescription('Armband color to update')
+            .setRequired(true)
+            .addChoices(
+              { name: 'Red', value: 'red' },
+              { name: 'Blue', value: 'blue' },
+              { name: 'Yellow', value: 'yellow' },
+              { name: 'White', value: 'white' },
+              { name: 'Black', value: 'black' }
+            )
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('group')
+            .setDescription('Name of the faction or squad')
+            .setRequired(true)
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('status')
+            .setDescription('ROE Status (e.g., Friendly, Allied, KOS)')
+            .setRequired(true)
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('notes')
+            .setDescription('Extra info (location, radio frequency, etc.)')
+            .setRequired(false)
+        )
+    ),
+
+  async execute(interaction) {
+    const subcommand = interaction.options.getSubcommand();
+
+    // --- SUBCOMMAND 1: UPDATE AN ARMBAND ---
+    if (subcommand === 'update') {
+      if (!interaction.member.permissions.has(PermissionFlagsBits.ManageMessages)) {
+        return interaction.reply({
+          content: '❌ Only faction officers can update armband assignments.',
+          ephemeral: true,
+        });
+      }
+
+      const colorKey = interaction.options.getString('color');
+      const groupName = interaction.options.getString('group');
+      const status = interaction.options.getString('status');
+      const notes = interaction.options.getString('notes') || 'No additional notes.';
+
+      armbandGroups[colorKey].group = groupName;
+      armbandGroups[colorKey].status = status;
+      armbandGroups[colorKey].notes = notes;
+
+      return interaction.reply({
+        content: `✅ Updated **${armbandGroups[colorKey].colorName}** → **${groupName}** (${status}).`,
+        ephemeral: true,
+      });
+    }
+
+    // --- SUBCOMMAND 2: DISPLAY THE BOARD ---
+    const buildMainEmbed = () => {
+      const descriptionLines = Object.values(armbandGroups).map(
+        (item) => `${item.emoji} **${item.colorName}** — **${item.group}**\n└ *${item.status}*`
+      );
+
+      return new EmbedBuilder()
+        .setTitle('🎽 Active Server Armband Intel')
+        .setDescription(
+          `Check armbands before engaging! Select a color below for squad notes and ROE.\n\n${descriptionLines.join('\n\n')}`
+        )
+        .setColor(0x2b2d31)
+        .setFooter({ text: 'Last checked' })
+        .setTimestamp();
+    };
+
+    const selectMenu = new StringSelectMenuBuilder()
+      .setCustomId('armband_inspect')
+      .setPlaceholder('🔍 Select an armband color for full intel...')
+      .addOptions(
+        Object.entries(armbandGroups).map(([key, item]) => ({
+          label: `${item.colorName} — ${item.group}`,
+          description: item.status,
+          value: key,
+          emoji: item.emoji,
+        }))
+      );
+
+    const row = new ActionRowBuilder().addComponents(selectMenu);
+
+    const message = await interaction.reply({
+      embeds: [buildMainEmbed()],
+      components: [row],
+      fetchReply: true,
+    });
+
+    // Listen for dropdown selections
+    const collector = message.createMessageComponentCollector({
+      time: 1000 * 60 * 60 * 12, // Active for 12 hours
+    });
+
+    collector.on('collect', async (i) => {
+      if (i.customId === 'armband_inspect') {
+        const selected = armbandGroups[i.values[0]];
+
+        const detailEmbed = new EmbedBuilder()
+          .setTitle(`${selected.emoji} ${selected.colorName} Intel`)
+          .setColor(selected.hex)
+          .addFields(
+            { name: 'Group / Faction', value: selected.group, inline: true },
+            { name: 'Rules of Engagement', value: selected.status, inline: true },
+            { name: 'Field Notes', value: selected.notes, inline: false }
+          );
+
+        // Sends privately to the member who clicked so it doesn't spam the channel
+        await i.reply({ embeds: [detailEmbed], ephemeral: true });
+      }
+    });
+  },
+};
